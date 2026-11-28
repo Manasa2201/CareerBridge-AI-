@@ -1,0 +1,218 @@
+from sqlalchemy import Boolean, Column, Date, ForeignKey, Integer, Numeric, String, TIMESTAMP, Text, UniqueConstraint, text
+from database import Base
+
+
+class Student(Base):
+    __tablename__ = "students"
+
+    student_id = Column(Integer, primary_key=True, autoincrement=True)
+    full_name = Column(String(100), nullable=False)
+    email = Column(String(150), unique=True, nullable=False)
+    phone = Column(String(15), nullable=True)
+    college = Column(String(150), nullable=True)
+    degree = Column(String(100), nullable=True)
+    graduation_year = Column(Integer, nullable=True)
+    password = Column(String(255), nullable=False)
+    created_at = Column(TIMESTAMP, server_default=text("CURRENT_TIMESTAMP"))
+    failed_attempts = Column(Integer, nullable=False, server_default="0")          # wrong passwords in a row
+    locked_until = Column(TIMESTAMP, nullable=True)                                # login blocked until this time
+    must_change_password = Column(Boolean, nullable=False, server_default=text("0"))  # after a reset by the placement cell
+
+
+class Resume(Base):
+    __tablename__ = "resumes"
+
+    resume_id = Column(Integer, primary_key=True, autoincrement=True)
+    student_id = Column(Integer, nullable=False)
+    file_name = Column(String(255), nullable=False)
+    file_path = Column(String(500), nullable=False)
+    uploaded_at = Column(TIMESTAMP, server_default=text("CURRENT_TIMESTAMP"))
+    extracted_text = Column(Text, nullable=True)
+    resume_score = Column(Integer, default=0)
+    # Stores the complete AI report so it can be restored after logout/login.
+    analysis_json = Column(Text, nullable=True)
+
+# ---------------------------------------------------------------------
+# Skill Gap Tracker tables (created by sql/skill_gap_tracker.sql)
+# ---------------------------------------------------------------------
+
+class StudentSkill(Base):
+    """A skill the student added by hand on the Skill Gap page."""
+    __tablename__ = "student_skills"
+    __table_args__ = (UniqueConstraint("student_id", "skill_name", name="uq_student_skill"),)
+
+    skill_id = Column(Integer, primary_key=True, autoincrement=True)
+    student_id = Column(Integer, ForeignKey("students.student_id", ondelete="CASCADE"), nullable=False)
+    skill_name = Column(String(60), nullable=False)
+    source = Column(String(20), nullable=False, server_default="manual")
+    # 'learning' = student is working on it (not counted yet), 'learned' = counts toward match %
+    status = Column(String(10), nullable=False, server_default="learned")
+    added_at = Column(TIMESTAMP, nullable=False, server_default=text("CURRENT_TIMESTAMP"))
+    learned_at = Column(TIMESTAMP, nullable=True)
+
+
+class StudentCareerGoal(Base):
+    """The role a student is aiming for (one row per student)."""
+    __tablename__ = "student_career_goals"
+
+    student_id = Column(Integer, ForeignKey("students.student_id", ondelete="CASCADE"), primary_key=True)
+    target_role_id = Column(String(60), nullable=False)
+    updated_at = Column(TIMESTAMP, nullable=False, server_default=text("CURRENT_TIMESTAMP"))
+
+
+class SkillGapSnapshot(Base):
+    """Match % history per role, saved only when the % changes."""
+    __tablename__ = "skill_gap_snapshots"
+
+    snapshot_id = Column(Integer, primary_key=True, autoincrement=True)
+    student_id = Column(Integer, ForeignKey("students.student_id", ondelete="CASCADE"), nullable=False)
+    role_id = Column(String(60), nullable=False)
+    match_percentage = Column(Integer, nullable=False)
+    matched_core = Column(Integer, nullable=False)
+    total_core = Column(Integer, nullable=False)
+    matched_bonus = Column(Integer, nullable=False)
+    total_bonus = Column(Integer, nullable=False)
+    reason = Column(String(40), nullable=False, server_default="recalculated")
+    recorded_at = Column(TIMESTAMP, nullable=False, server_default=text("CURRENT_TIMESTAMP"))
+
+
+# ---------------------------------------------------------------------
+# Job Opportunities & Applications
+# ---------------------------------------------------------------------
+
+class JobPosting(Base):
+    """A job or internship opening (posted by the placement cell / admin)."""
+    __tablename__ = "job_postings"
+
+    job_id = Column(Integer, primary_key=True, autoincrement=True)
+    title = Column(String(150), nullable=False)
+    company = Column(String(150), nullable=False)
+    job_type = Column(String(20), nullable=False)            # 'Internship' | 'Full-time'
+    location = Column(String(100), nullable=False)
+    work_mode = Column(String(20), nullable=False)           # 'On-site' | 'Remote' | 'Hybrid'
+    compensation = Column(String(60), nullable=True)         # '₹20,000/month', '₹6–8 LPA'
+    duration = Column(String(40), nullable=True)             # internships: '6 months'
+    description = Column(Text, nullable=False)
+    responsibilities = Column(Text, nullable=True)           # JSON list of strings
+    required_skills = Column(Text, nullable=False)           # JSON list of skill names
+    preferred_skills = Column(Text, nullable=True)           # JSON list of skill names
+    min_cgpa = Column(Numeric(3, 1), nullable=True)          # on a 10-point scale
+    eligible_batches = Column(String(60), nullable=True)     # '2025,2026'
+    openings = Column(Integer, nullable=False, server_default="1")
+    apply_deadline = Column(Date, nullable=False)
+    status = Column(String(10), nullable=False, server_default="open")   # 'open' | 'closed'
+    is_sample = Column(Boolean, nullable=False, server_default=text("0"))
+    apply_url = Column(String(500), nullable=True)           # original listing (jobs imported by AI Job Search)
+    source = Column(String(60), nullable=True)               # e.g. 'LinkedIn', 'Adzuna' (NULL = posted by the college)
+    created_at = Column(TIMESTAMP, nullable=False, server_default=text("CURRENT_TIMESTAMP"))
+
+
+class JobApplication(Base):
+    """A student's application to a job. One active application per job per student."""
+    __tablename__ = "job_applications"
+    __table_args__ = (UniqueConstraint("job_id", "student_id", name="uq_job_student"),)
+
+    application_id = Column(Integer, primary_key=True, autoincrement=True)
+    job_id = Column(Integer, ForeignKey("job_postings.job_id", ondelete="CASCADE"), nullable=False)
+    student_id = Column(Integer, ForeignKey("students.student_id", ondelete="CASCADE"), nullable=False)
+    resume_id = Column(Integer, ForeignKey("resumes.resume_id", ondelete="SET NULL"), nullable=True)
+    status = Column(String(20), nullable=False, server_default="applied")
+    cover_note = Column(Text, nullable=True)
+    match_percentage = Column(Integer, nullable=True)        # skill match when the student applied
+    applied_at = Column(TIMESTAMP, nullable=False, server_default=text("CURRENT_TIMESTAMP"))
+    updated_at = Column(TIMESTAMP, nullable=False, server_default=text("CURRENT_TIMESTAMP"))
+
+
+class ApplicationEvent(Base):
+    """Timeline of an application: every status change with a date."""
+    __tablename__ = "application_events"
+
+    event_id = Column(Integer, primary_key=True, autoincrement=True)
+    application_id = Column(Integer, ForeignKey("job_applications.application_id", ondelete="CASCADE"),
+                            nullable=False)
+    status = Column(String(20), nullable=False)
+    note = Column(String(300), nullable=True)
+    created_at = Column(TIMESTAMP, nullable=False, server_default=text("CURRENT_TIMESTAMP"))
+
+
+class SavedJob(Base):
+    """Jobs a student bookmarked."""
+    __tablename__ = "saved_jobs"
+
+    student_id = Column(Integer, ForeignKey("students.student_id", ondelete="CASCADE"), primary_key=True)
+    job_id = Column(Integer, ForeignKey("job_postings.job_id", ondelete="CASCADE"), primary_key=True)
+    saved_at = Column(TIMESTAMP, nullable=False, server_default=text("CURRENT_TIMESTAMP"))
+
+
+# ---------------------------------------------------------------------
+# Learning Roadmap
+# ---------------------------------------------------------------------
+
+class LearningRoadmap(Base):
+    """A student's roadmap settings. The target role comes from student_career_goals."""
+    __tablename__ = "learning_roadmaps"
+
+    student_id = Column(Integer, ForeignKey("students.student_id", ondelete="CASCADE"), primary_key=True)
+    hours_per_week = Column(Integer, nullable=False, server_default="8")
+    started_at = Column(TIMESTAMP, nullable=False, server_default=text("CURRENT_TIMESTAMP"))
+    updated_at = Column(TIMESTAMP, nullable=False, server_default=text("CURRENT_TIMESTAMP"))
+
+
+class RoadmapTopicProgress(Base):
+    """One row per roadmap topic a student has ticked off."""
+    __tablename__ = "roadmap_topic_progress"
+
+    student_id = Column(Integer, ForeignKey("students.student_id", ondelete="CASCADE"), primary_key=True)
+    skill_name = Column(String(60), primary_key=True)
+    topic_key = Column(String(80), primary_key=True)
+    completed_at = Column(TIMESTAMP, nullable=False, server_default=text("CURRENT_TIMESTAMP"))
+
+
+# ---------------------------------------------------------------------
+# AI Career Assistant (chat history)
+# ---------------------------------------------------------------------
+
+class ChatConversation(Base):
+    """One chat thread between a student and the AI assistant."""
+    __tablename__ = "chat_conversations"
+
+    conversation_id = Column(Integer, primary_key=True, autoincrement=True)
+    student_id = Column(Integer, ForeignKey("students.student_id", ondelete="CASCADE"), nullable=False)
+    title = Column(String(120), nullable=False, server_default="New chat")
+    created_at = Column(TIMESTAMP, nullable=False, server_default=text("CURRENT_TIMESTAMP"))
+    updated_at = Column(TIMESTAMP, nullable=False, server_default=text("CURRENT_TIMESTAMP"))
+
+
+class ChatMessage(Base):
+    """A single message in a conversation (role = 'user' or 'assistant')."""
+    __tablename__ = "chat_messages"
+
+    message_id = Column(Integer, primary_key=True, autoincrement=True)
+    conversation_id = Column(Integer, ForeignKey("chat_conversations.conversation_id", ondelete="CASCADE"),
+                             nullable=False)
+    role = Column(String(10), nullable=False)
+    content = Column(Text, nullable=False)
+    created_at = Column(TIMESTAMP, nullable=False, server_default=text("CURRENT_TIMESTAMP"))
+
+
+# ---------------------------------------------------------------------
+# Admin / Placement officer accounts
+# ---------------------------------------------------------------------
+
+class Admin(Base):
+    """Placement cell staff. Created by the setup script or by another admin (never self sign-up)."""
+    __tablename__ = "admins"
+
+    admin_id = Column(Integer, primary_key=True, autoincrement=True)
+    full_name = Column(String(100), nullable=False)
+    email = Column(String(150), unique=True, nullable=False)
+    password = Column(String(255), nullable=False)                     # bcrypt hash
+    role = Column(String(30), nullable=False, server_default="placement_officer")   # 'super_admin' | 'placement_officer'
+    is_active = Column(Boolean, nullable=False, server_default=text("1"))
+    failed_attempts = Column(Integer, nullable=False, server_default="0")
+    locked_until = Column(TIMESTAMP, nullable=True)
+    last_login_at = Column(TIMESTAMP, nullable=True)
+    # True for accounts created with a temporary password: must set their own at first login.
+    must_change_password = Column(Boolean, nullable=False, server_default=text("0"))
+    created_by = Column(Integer, nullable=True)                         # admin_id who created this account
+    created_at = Column(TIMESTAMP, nullable=False, server_default=text("CURRENT_TIMESTAMP"))

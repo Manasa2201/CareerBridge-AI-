@@ -1,0 +1,373 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  AlertCircle,
+  ArrowLeft,
+  ArrowRight,
+  CheckCircle2,
+  ClipboardList,
+  Clock,
+  Cloud,
+  Loader2,
+  RotateCcw,
+  ShieldCheck,
+  Target,
+  Trophy,
+  X,
+  XCircle,
+} from "lucide-react";
+import { apiRequest } from "../lib/api.js";
+
+const mmss = (s) => `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+
+/**
+ * Full-screen screening test.
+ * state = job.assessment from the jobs API; onDone(response) is called with the submit response.
+ */
+function AssessmentRunner({ studentId, job, state, onClose, onDone }) {
+  const [phase, setPhase] = useState("intro");           // intro | test | result
+  const [paper, setPaper] = useState(null);
+  const [answers, setAnswers] = useState({});
+  const [current, setCurrent] = useState(0);
+  const [secondsLeft, setSecondsLeft] = useState(0);
+  const [saveState, setSaveState] = useState("saved");   // saved | saving | error
+  const [agreed, setAgreed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [confirmSubmit, setConfirmSubmit] = useState(false);
+  const [confirmLeave, setConfirmLeave] = useState(false);
+  const [result, setResult] = useState(null);
+
+  const deadline = useRef(0);
+  const saveTimer = useRef(null);
+  const submitted = useRef(false);
+  const latestAnswers = useRef({});
+
+  const resuming = state.status === "in_progress";
+
+  const start = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      const p = await apiRequest("POST", `/api/students/${studentId}/jobs/${job.job_id}/assessment/start`);
+      setPaper(p);
+      setAnswers(p.answers || {});
+      latestAnswers.current = p.answers || {};
+      deadline.current = Date.now() + p.seconds_left * 1000;
+      setSecondsLeft(p.seconds_left);
+      setCurrent(0);
+      submitted.current = false;
+      setPhase("test");
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const submit = useCallback(async (auto = false) => {
+    if (submitted.current || !paper) return;
+    submitted.current = true;
+    clearTimeout(saveTimer.current);
+    setBusy(true);
+    setConfirmSubmit(false);
+    setError("");
+    try {
+      const res = await apiRequest("POST", `/api/students/${studentId}/assessment-attempts/${paper.attempt_id}/submit`, {
+        answers: latestAnswers.current,
+      });
+      setResult({ ...res, auto });
+      setPhase("result");
+      onDone?.(res);
+    } catch (err) {
+      submitted.current = false;
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }, [paper, studentId, onDone]);
+
+  // Server-based countdown; submits automatically at 0.
+  useEffect(() => {
+    if (phase !== "test") return undefined;
+    const tick = () => {
+      const left = Math.max(0, Math.round((deadline.current - Date.now()) / 1000));
+      setSecondsLeft(left);
+      if (left === 0) submit(true);
+    };
+    tick();
+    const t = setInterval(tick, 1000);
+    return () => clearInterval(t);
+  }, [phase, submit]);
+
+  // Warn before closing the browser tab during the test.
+  useEffect(() => {
+    if (phase !== "test") return undefined;
+    const warn = (e) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [phase]);
+
+  const choose = (key, index) => {
+    const next = { ...latestAnswers.current, [key]: index };
+    latestAnswers.current = next;
+    setAnswers(next);
+    setSaveState("saving");
+    clearTimeout(saveTimer.current);
+    // Auto-save shortly after the student stops clicking.
+    saveTimer.current = setTimeout(async () => {
+      try {
+        await apiRequest("PUT", `/api/students/${studentId}/assessment-attempts/${paper.attempt_id}/answers`, { answers: next });
+        setSaveState("saved");
+      } catch {
+        setSaveState("error");
+      }
+    }, 700);
+  };
+
+  useEffect(() => () => clearTimeout(saveTimer.current), []);
+
+  const questions = paper?.questions || [];
+  const q = questions[current];
+  const answeredCount = questions.filter((x) => answers[x.key] !== undefined).length;
+  const lowTime = secondsLeft <= 60;
+
+  const close = () => (phase === "test" ? setConfirmLeave(true) : onClose());
+
+  return (
+    <div className="fixed inset-0 z-[80] bg-slate-900/60 flex items-stretch sm:items-center justify-center sm:p-4" role="dialog" aria-modal="true" aria-label="Screening test">
+      <div className="relative w-full max-w-3xl bg-white sm:rounded-3xl shadow-2xl flex flex-col max-h-full sm:max-h-[92vh] overflow-hidden">
+        {/* Header */}
+        <div className="px-5 sm:px-6 py-4 border-b border-slate-100 flex items-center gap-3">
+          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-600 to-violet-600 text-white flex items-center justify-center shrink-0">
+            <ClipboardList size={19} />
+          </div>
+          <div className="flex-1 min-w-0">
+            <p className="text-[11px] font-bold uppercase tracking-wide text-indigo-600">Screening test</p>
+            <p className="text-sm font-bold text-slate-900 truncate">{job.title} · {job.company}</p>
+          </div>
+          {phase === "test" && (
+            <div className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-mono text-sm font-bold tabular-nums ${lowTime ? "bg-red-50 text-red-700 animate-pulse" : "bg-slate-100 text-slate-800"}`}
+              aria-live={lowTime ? "assertive" : "off"} aria-label={`Time left ${mmss(secondsLeft)}`}>
+              <Clock size={15} /> {mmss(secondsLeft)}
+            </div>
+          )}
+          <button type="button" onClick={close} aria-label="Close" className="p-2 rounded-lg text-slate-400 hover:bg-slate-50"><X size={20} /></button>
+        </div>
+
+        {error && (
+          <div role="alert" className="mx-5 sm:mx-6 mt-4 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700 flex gap-2">
+            <AlertCircle size={16} className="shrink-0 mt-0.5" /> {error}
+          </div>
+        )}
+
+        {/* ---------- Rules ---------- */}
+        {phase === "intro" && (
+          <div className="flex-1 overflow-y-auto px-5 sm:px-6 py-6">
+            <h2 className="text-xl font-extrabold text-slate-900">{resuming ? "Continue your test" : "Before you start"}</h2>
+            <p className="text-sm text-slate-500 mt-1">
+              {job.company} asks every applicant to pass this test. Score <b>{state.pass_percentage}%</b> or more to unlock the Apply button.
+            </p>
+            <div className="mt-5 grid grid-cols-2 sm:grid-cols-4 gap-3">
+              {[
+                [ClipboardList, `${state.questions}`, "questions"],
+                [Clock, `${state.time_limit_minutes} min`, "time limit"],
+                [Target, `${state.pass_percentage}%`, "target marks"],
+                [RotateCcw, `${state.attempts_left} of ${state.max_attempts}`, "attempts left"],
+              ].map(([Icon, v, l]) => (
+                <div key={l} className="rounded-2xl border border-slate-100 bg-slate-50 p-3">
+                  <Icon size={16} className="text-indigo-600" />
+                  <p className="text-lg font-extrabold text-slate-900 mt-1">{v}</p>
+                  <p className="text-[11px] text-slate-500">{l}</p>
+                </div>
+              ))}
+            </div>
+            <ul className="mt-5 space-y-2 text-sm text-slate-600">
+              {[
+                "Each question has one correct answer. There is no negative marking.",
+                "The timer starts as soon as you begin and keeps running even if you close this window.",
+                "Your answers are saved automatically. When time runs out, the test is submitted for you.",
+                "Questions and options are shuffled for every attempt.",
+                state.retake_wait_hours > 0
+                  ? `If you don't reach the target, you can try again after ${state.retake_wait_hours} hours (while attempts are left).`
+                  : "If you don't reach the target, you can try again while attempts are left.",
+              ].map((t) => (
+                <li key={t} className="flex gap-2"><ShieldCheck size={16} className="text-emerald-600 shrink-0 mt-0.5" /> {t}</li>
+              ))}
+            </ul>
+            {!resuming && (
+              <label className="mt-5 flex items-start gap-2.5 text-sm text-slate-700 cursor-pointer">
+                <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} className="w-4 h-4 mt-0.5 accent-indigo-600" />
+                I'm ready, and I'll answer on my own without help.
+              </label>
+            )}
+            <button type="button" onClick={start} disabled={busy || (!resuming && !agreed)}
+              className="mt-5 w-full py-3 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 text-white text-sm font-bold shadow-md shadow-indigo-200 disabled:opacity-50 inline-flex items-center justify-center gap-2">
+              {busy ? <Loader2 size={16} className="animate-spin" /> : <ArrowRight size={16} />}
+              {resuming ? "Continue test" : "Start test"}
+            </button>
+          </div>
+        )}
+
+        {/* ---------- Test ---------- */}
+        {phase === "test" && q && (
+          <>
+            <div className="px-5 sm:px-6 pt-4">
+              <div className="flex items-center justify-between text-xs text-slate-500">
+                <span className="font-semibold">Question {current + 1} of {questions.length}</span>
+                <span className="inline-flex items-center gap-1">
+                  {saveState === "saving" ? <Loader2 size={12} className="animate-spin" /> : saveState === "error" ? <AlertCircle size={12} className="text-red-500" /> : <Cloud size={12} className="text-emerald-600" />}
+                  {saveState === "saving" ? "Saving…" : saveState === "error" ? "Not saved — check your connection" : "Saved"}
+                  <span className="ml-2">{answeredCount}/{questions.length} answered</span>
+                </span>
+              </div>
+              <div className="mt-2 h-1.5 rounded-full bg-slate-100 overflow-hidden">
+                <div className="h-full bg-indigo-500 transition-all" style={{ width: `${(answeredCount / questions.length) * 100}%` }} />
+              </div>
+            </div>
+            <div className="flex-1 overflow-y-auto px-5 sm:px-6 py-5 select-none" onCopy={(e) => e.preventDefault()}>
+              {q.skill && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700">{q.skill}</span>}
+              <h3 className="mt-2 text-base sm:text-lg font-bold text-slate-900 leading-relaxed whitespace-pre-wrap">{q.text}</h3>
+              <div role="radiogroup" aria-label={`Answers for question ${current + 1}`} className="mt-4 space-y-2.5">
+                {q.options.map((opt, k) => {
+                  const chosen = answers[q.key] === k;
+                  return (
+                    <button key={k} type="button" role="radio" aria-checked={chosen} onClick={() => choose(q.key, k)}
+                      className={`w-full text-left flex items-start gap-3 p-3.5 rounded-2xl border-2 transition ${chosen ? "border-indigo-500 bg-indigo-50" : "border-slate-200 hover:border-indigo-200 hover:bg-slate-50"}`}>
+                      <span className={`w-7 h-7 rounded-lg text-xs font-bold flex items-center justify-center shrink-0 ${chosen ? "bg-indigo-600 text-white" : "bg-slate-100 text-slate-600"}`}>
+                        {String.fromCharCode(65 + k)}
+                      </span>
+                      <span className="text-sm text-slate-800 pt-1">{opt}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              {/* Question palette */}
+              <div className="mt-6">
+                <p className="text-[11px] font-semibold text-slate-400 mb-2">Jump to question</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {questions.map((x, i) => (
+                    <button key={x.key} type="button" onClick={() => setCurrent(i)} aria-label={`Question ${i + 1}${answers[x.key] !== undefined ? ", answered" : ""}`}
+                      className={`w-8 h-8 rounded-lg text-xs font-bold ${i === current ? "ring-2 ring-indigo-500 ring-offset-1" : ""} ${answers[x.key] !== undefined ? "bg-indigo-600 text-white" : "bg-slate-100 text-slate-500 hover:bg-slate-200"}`}>
+                      {i + 1}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+            <div className="px-5 sm:px-6 py-3 border-t border-slate-100 flex items-center justify-between gap-2">
+              <button type="button" disabled={current === 0} onClick={() => setCurrent(current - 1)}
+                className="px-3 py-2 rounded-xl border border-slate-200 text-sm font-semibold text-slate-600 disabled:opacity-40 inline-flex items-center gap-1"><ArrowLeft size={15} /> Previous</button>
+              {current < questions.length - 1 ? (
+                <button type="button" onClick={() => setCurrent(current + 1)}
+                  className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold inline-flex items-center gap-1">Next <ArrowRight size={15} /></button>
+              ) : (
+                <button type="button" disabled={busy} onClick={() => setConfirmSubmit(true)}
+                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold inline-flex items-center gap-1.5 disabled:opacity-50">
+                  {busy ? <Loader2 size={15} className="animate-spin" /> : <CheckCircle2 size={15} />} Submit test
+                </button>
+              )}
+            </div>
+          </>
+        )}
+
+        {/* ---------- Result ---------- */}
+        {phase === "result" && result && (
+          <ResultView result={result} onClose={onClose} />
+        )}
+
+        {/* Confirm submit */}
+        {confirmSubmit && (
+          <div className="absolute inset-0 z-10 bg-slate-900/40 flex items-center justify-center p-4">
+            <div className="bg-white rounded-2xl p-5 max-w-sm w-full shadow-xl">
+              <p className="font-bold text-slate-900">Submit your test?</p>
+              <p className="text-sm text-slate-500 mt-1">
+                {answeredCount === questions.length
+                  ? "You answered every question."
+                  : `${questions.length - answeredCount} question${questions.length - answeredCount === 1 ? " is" : "s are"} not answered and will count as wrong.`}{" "}
+                You can't change answers after submitting.
+              </p>
+              <div className="mt-4 flex justify-end gap-2">
+                <button onClick={() => setConfirmSubmit(false)} className="px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold">Review answers</button>
+                <button onClick={() => submit(false)} className="px-3 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold">Submit now</button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Confirm leave */}
+        {confirmLeave && (
+          <div className="absolute inset-0 z-10 bg-slate-900/40 flex items-center justify-center p-4">
+            <div className="bg-white rounded-2xl p-5 max-w-sm w-full shadow-xl">
+              <p className="font-bold text-slate-900">Leave the test?</p>
+              <p className="text-sm text-slate-500 mt-1">
+                The timer keeps running ({mmss(secondsLeft)} left). Your answers are saved, and you can come back and continue before time runs out.
+              </p>
+              <div className="mt-4 flex justify-end gap-2">
+                <button onClick={() => setConfirmLeave(false)} className="px-3 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold">Stay in the test</button>
+                <button onClick={onClose} className="px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold">Leave</button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function ResultView({ result, onClose }) {
+  const r = result.result;
+  const s = result.assessment;
+  const skills = Object.entries(r.skill_breakdown || {});
+  return (
+    <div className="flex-1 overflow-y-auto px-5 sm:px-6 py-6">
+      <div className={`rounded-3xl p-6 text-center ${r.passed ? "bg-gradient-to-br from-emerald-50 to-teal-50" : "bg-gradient-to-br from-amber-50 to-orange-50"}`}>
+        {r.passed ? <Trophy size={36} className="mx-auto text-emerald-600" /> : <XCircle size={36} className="mx-auto text-amber-600" />}
+        <p className="mt-2 text-5xl font-extrabold tabular-nums text-slate-900">{r.score_percentage}%</p>
+        <p className="text-sm text-slate-600 mt-1">{r.correct_count} of {r.total_questions} correct · target {r.pass_percentage}%</p>
+        <p className={`mt-3 text-base font-bold ${r.passed ? "text-emerald-700" : "text-amber-800"}`}>
+          {r.passed ? "You passed! The Apply button is now unlocked." : "You didn't reach the target this time."}
+        </p>
+        {result.auto && <p className="text-xs text-slate-500 mt-1">Time ran out, so your saved answers were submitted automatically.</p>}
+      </div>
+
+      {skills.length > 0 && (
+        <section className="mt-5">
+          <h3 className="text-sm font-bold text-slate-800 mb-2">Score by skill</h3>
+          <div className="space-y-2.5">
+            {skills.map(([skill, v]) => {
+              const pct = Math.round((v.correct / v.total) * 100);
+              return (
+                <div key={skill}>
+                  <div className="flex justify-between text-xs text-slate-600"><span className="font-semibold">{skill}</span><span>{v.correct}/{v.total}</span></div>
+                  <div className="mt-1 h-2 rounded-full bg-slate-100 overflow-hidden">
+                    <div className={`h-full rounded-full ${pct >= 70 ? "bg-emerald-500" : pct >= 40 ? "bg-indigo-500" : "bg-amber-500"}`} style={{ width: `${pct}%` }} />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {!r.passed && s && (
+        <p className="mt-5 text-sm text-slate-600 bg-slate-50 border border-slate-100 rounded-xl p-3">
+          {s.status === "locked"
+            ? "No attempts are left for this job. Practise the skills above and look out for other openings."
+            : s.status === "waiting"
+            ? `You can try again after ${s.retake_wait_hours} hours. ${s.attempts_left} attempt${s.attempts_left === 1 ? "" : "s"} left. Revise the weaker skills above first.`
+            : `${s.attempts_left} attempt${s.attempts_left === 1 ? "" : "s"} left. Revise the weaker skills above, then try again.`}
+        </p>
+      )}
+
+      <button type="button" onClick={onClose}
+        className={`mt-5 w-full py-3 rounded-xl text-sm font-bold ${r.passed ? "bg-gradient-to-r from-indigo-600 to-violet-600 text-white" : "border border-slate-200 text-slate-700"}`}>
+        {r.passed ? "Continue to apply" : "Close"}
+      </button>
+    </div>
+  );
+}
+
+export default AssessmentRunner;

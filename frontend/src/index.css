@@ -1,0 +1,45 @@
+@import "tailwindcss";
+
+/* Global defaults live in Tailwind's "base" layer.
+   In Tailwind v4, CSS written OUTSIDE a layer always beats Tailwind classes, so rules like
+   `button { font: inherit }` would silently cancel text-xs / font-bold / text-indigo-600 on
+   every button and link. Inside @layer base, the Tailwind classes win as expected. */
+@layer base {
+  :root {
+    font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    color: #172033;
+    background: #f8fafc;
+    font-synthesis: none;
+    text-rendering: optimizeLegibility;
+  }
+
+  * {
+    box-sizing: border-box;
+  }
+
+  html {
+    scroll-behavior: smooth;
+  }
+
+  body {
+    margin: 0;
+    min-width: 320px;
+    min-height: 100vh;
+  }
+
+  button,
+  input,
+  textarea,
+  select {
+    font: inherit;
+  }
+
+  button {
+    cursor: pointer;
+  }
+
+  a {
+    text-decoration: none;
+    color: inherit;
+  }
+}

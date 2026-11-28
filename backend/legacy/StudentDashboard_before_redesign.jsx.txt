@@ -1,0 +1,421 @@
+import { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import {
+  AlertCircle,
+  ArrowRight,
+  BookOpen,
+  BriefcaseBusiness,
+  CalendarClock,
+  CheckCircle2,
+  Circle,
+  FileText,
+  GraduationCap,
+  Loader2,
+  RefreshCw,
+  Send,
+  Sparkles,
+  Target,
+  TrendingUp,
+  Trophy,
+  X,
+} from "lucide-react";
+
+import StudentLayout from "../components/StudentLayout.jsx";
+import { apiRequest, getSession } from "../lib/api.js";
+
+const parseDate = (value) => (value ? new Date(String(value).replace(" ", "T")) : null);
+const fmtDate = (value) =>
+  parseDate(value)?.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) ?? "";
+
+function timeAgo(value, now) {
+  const d = parseDate(value);
+  if (!d) return "";
+  const mins = Math.round((now - d.getTime()) / 60000);
+  if (mins < 1) return "just now";
+  if (mins < 60) return `${mins} min ago`;
+  const hours = Math.round(mins / 60);
+  if (hours < 24) return `${hours} h ago`;
+  const days = Math.round(hours / 24);
+  if (days < 7) return `${days} day${days === 1 ? "" : "s"} ago`;
+  return fmtDate(value);
+}
+
+const greetingFor = (hour) => (hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening");
+
+const STATUS_STYLES = {
+  applied: "bg-sky-50 text-sky-700 border-sky-200",
+  shortlisted: "bg-indigo-50 text-indigo-700 border-indigo-200",
+  interview: "bg-violet-50 text-violet-700 border-violet-200",
+  offered: "bg-emerald-50 text-emerald-700 border-emerald-200",
+  rejected: "bg-slate-100 text-slate-600 border-slate-200",
+  withdrawn: "bg-slate-100 text-slate-500 border-slate-200",
+};
+
+const ACTIVITY_ICONS = {
+  resume: FileText,
+  skill: CheckCircle2,
+  learning: BookOpen,
+  application: Send,
+};
+
+function Card({ title, icon: Icon, action, children, className = "" }) {
+  return (
+    <section className={`bg-white rounded-3xl border border-slate-100 shadow-sm p-6 ${className}`}>
+      {(title || action) && (
+        <div className="flex items-center justify-between gap-3 mb-4">
+          <div className="flex items-center gap-2">
+            {Icon && <Icon size={18} className="text-indigo-600" />}
+            <h2 className="text-sm font-bold text-slate-800">{title}</h2>
+          </div>
+          {action}
+        </div>
+      )}
+      {children}
+    </section>
+  );
+}
+
+function LinkButton({ onClick, children }) {
+  return (
+    <button type="button" onClick={onClick} className="text-xs font-semibold text-indigo-600 hover:underline inline-flex items-center gap-1">
+      {children} <ArrowRight size={12} />
+    </button>
+  );
+}
+
+function StudentDashboard() {
+  const navigate = useNavigate();
+  const session = getSession();
+  const studentId = session.student_id;
+
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [now] = useState(() => Date.now());
+
+  useEffect(() => {
+    let cancelled = false;
+    apiRequest("GET", `/api/students/${studentId}/dashboard`)
+      .then((payload) => !cancelled && setData(payload))
+      .catch((err) => !cancelled && setError(err.message))
+      .finally(() => !cancelled && setLoading(false));
+    return () => {
+      cancelled = true;
+    };
+  }, [studentId]);
+
+  const refresh = async () => {
+    setLoading(true);
+    setError("");
+    try {
+      setData(await apiRequest("GET", `/api/students/${studentId}/dashboard`));
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const firstName = (data?.profile.full_name || session.full_name || "Student").split(" ")[0];
+  const greeting = greetingFor(new Date(now).getHours());
+
+  const actions = (
+    <button onClick={refresh} disabled={loading} className="flex items-center gap-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 px-3.5 py-1.5 rounded-xl text-xs font-semibold transition disabled:opacity-50">
+      <RefreshCw size={14} className={loading ? "animate-spin" : ""} /> Refresh
+    </button>
+  );
+
+  return (
+    <StudentLayout title="Overview" breadcrumb="Workspace / Overview" actions={actions}>
+      <div className="space-y-6">
+        {error && (
+          <div role="alert" className="rounded-2xl border border-red-200 bg-red-50 p-4 flex items-start justify-between gap-3">
+            <div className="flex items-start gap-3 text-red-700">
+              <AlertCircle size={19} className="shrink-0 mt-0.5" />
+              <p className="text-sm">{error}</p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {!data && <button onClick={refresh} className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold">Retry</button>}
+              <button onClick={() => setError("")} aria-label="Dismiss" className="text-red-400 hover:text-red-600"><X size={16} /></button>
+            </div>
+          </div>
+        )}
+
+        {loading && !data && (
+          <div className="bg-white rounded-3xl border border-slate-100 p-12 text-center">
+            <Loader2 className="animate-spin text-indigo-600 mx-auto mb-3" size={30} />
+            <p className="text-sm font-semibold text-slate-700">Loading your dashboard...</p>
+          </div>
+        )}
+
+        {data && (
+          <>
+            {/* Welcome + readiness */}
+            <section className="relative overflow-hidden rounded-[28px] bg-gradient-to-br from-[#1E265B] via-[#363585] to-[#5F43B2] p-6 md:p-8 text-white shadow-xl shadow-indigo-100">
+              <div className="absolute -right-20 -top-20 w-72 h-72 rounded-full border-[40px] border-white/5" />
+              <div className="relative z-10 grid grid-cols-1 lg:grid-cols-3 gap-6 items-center">
+                <div className="lg:col-span-2">
+                  <p className="text-sm text-indigo-200">{greeting},</p>
+                  <h2 className="text-3xl md:text-4xl font-bold mt-1">{firstName} 👋</h2>
+                  <p className="text-sm text-indigo-100/80 mt-2">
+                    {[data.profile.degree, data.profile.college, data.profile.graduation_year && `Batch ${data.profile.graduation_year}`]
+                      .filter(Boolean)
+                      .join(" · ") || data.profile.email}
+                  </p>
+
+                  {data.career.target_role ? (
+                    <p className="text-sm md:text-base text-indigo-50 mt-5 leading-relaxed max-w-xl">
+                      {data.roadmap.is_job_ready ? (
+                        <>You're <b>Job Ready</b> for <b>{data.career.target_role}</b>. Time to apply!</>
+                      ) : data.roadmap.job_ready_date ? (
+                        <>On track to be Job Ready for <b>{data.career.target_role}</b> by <b>{fmtDate(data.roadmap.job_ready_date)}</b> at {data.roadmap.hours_per_week} hours a week.</>
+                      ) : (
+                        <>Your target role is <b>{data.career.target_role}</b>.</>
+                      )}
+                    </p>
+                  ) : null}
+
+                  <div className="flex flex-wrap gap-3 mt-5">
+                    {!data.resume.exists ? (
+                      <button onClick={() => navigate("/resume-upload")} className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-white text-indigo-700 text-sm font-semibold hover:bg-indigo-50">
+                        <FileText size={16} /> Upload your resume
+                      </button>
+                    ) : data.roadmap.current_skill ? (
+                      <button onClick={() => navigate("/roadmap")} className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-white text-indigo-700 text-sm font-semibold hover:bg-indigo-50">
+                        <GraduationCap size={16} /> Continue: {data.roadmap.current_skill}
+                      </button>
+                    ) : (
+                      <button onClick={() => navigate("/jobs")} className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-white text-indigo-700 text-sm font-semibold hover:bg-indigo-50">
+                        <BriefcaseBusiness size={16} /> Find jobs
+                      </button>
+                    )}
+                    <button onClick={() => navigate("/jobs")} className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-white/10 border border-white/20 text-white text-sm font-semibold hover:bg-white/15">
+                      {data.jobs.eligible} jobs you're eligible for
+                    </button>
+                  </div>
+                </div>
+
+                {/* Readiness ring */}
+                <div className="flex flex-col items-center">
+                  <div
+                    className="w-36 h-36 rounded-full flex items-center justify-center"
+                    style={{ background: `conic-gradient(#ffffff ${data.career.match_percentage}%, rgba(255,255,255,0.15) ${data.career.match_percentage}%)` }}
+                    role="img"
+                    aria-label={`${data.career.match_percentage}% match for ${data.career.target_role || "your best role"}`}
+                  >
+                    <div className="w-28 h-28 rounded-full bg-[#2d2f7a] flex flex-col items-center justify-center">
+                      <span className="text-3xl font-extrabold">{data.career.match_percentage}%</span>
+                      <span className="text-[11px] text-indigo-200">role match</span>
+                    </div>
+                  </div>
+                  <p className="text-xs text-indigo-100 mt-3 text-center">
+                    {data.career.target_role || "Best matching role"}
+                    {!data.career.target_saved && data.career.target_role && " (suggested)"}
+                  </p>
+                  {data.career.history.length >= 2 && (
+                    <p className="text-xs text-emerald-300 mt-1 flex items-center gap-1">
+                      <TrendingUp size={13} />
+                      {data.career.history[0].match_percentage}% → {data.career.history[data.career.history.length - 1].match_percentage}% since {fmtDate(data.career.history[0].recorded_at)}
+                    </p>
+                  )}
+                </div>
+              </div>
+            </section>
+
+            {/* Stat tiles */}
+            <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+              {[
+                {
+                  label: "ATS resume score",
+                  value: data.resume.score != null ? `${data.resume.score}/100` : "—",
+                  sub: data.resume.verdict || (data.resume.exists ? "Analyzed" : "No resume yet"),
+                  icon: FileText, tone: "text-blue-600 bg-blue-50", path: "/resume-upload",
+                },
+                {
+                  label: "Your skills",
+                  value: data.career.skills_count,
+                  sub: data.career.learning_count ? `${data.career.learning_count} in progress` : "from resume + learned",
+                  icon: Target, tone: "text-violet-600 bg-violet-50", path: "/skill-gap",
+                },
+                {
+                  label: "Applications",
+                  value: data.applications.total,
+                  sub: data.applications.active ? `${data.applications.active} in progress` : "none in progress",
+                  icon: Send, tone: "text-emerald-600 bg-emerald-50", path: "/jobs?tab=applications",
+                },
+                {
+                  label: "Roadmap progress",
+                  value: `${data.roadmap.progress_pct}%`,
+                  sub: `${data.roadmap.skills_completed}/${data.roadmap.skills_total} skills done`,
+                  icon: GraduationCap, tone: "text-amber-600 bg-amber-50", path: "/roadmap",
+                },
+              ].map((s) => {
+                const Icon = s.icon;
+                return (
+                  <button key={s.label} type="button" onClick={() => navigate(s.path)}
+                    className="text-left bg-white rounded-2xl border border-slate-100 p-4 hover:border-indigo-200 hover:shadow-sm transition">
+                    <div className="flex items-center justify-between">
+                      <div className={`p-2 rounded-xl ${s.tone}`}><Icon size={18} /></div>
+                      <ArrowRight size={14} className="text-slate-300" />
+                    </div>
+                    <p className="text-2xl font-extrabold text-slate-900 mt-3">{s.value}</p>
+                    <p className="text-xs font-semibold text-slate-600 mt-0.5">{s.label}</p>
+                    <p className="text-[11px] text-slate-400 mt-0.5">{s.sub}</p>
+                  </button>
+                );
+              })}
+            </section>
+
+            {data.jobs.closing_soon.length > 0 && (
+              <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 flex flex-wrap items-center justify-between gap-3">
+                <p className="text-sm text-amber-800 flex items-center gap-2">
+                  <CalendarClock size={18} />
+                  <span>
+                    <b>Closing soon:</b>{" "}
+                    {data.jobs.closing_soon.map((j) => `${j.title} at ${j.company} (${j.days_left === 0 ? "today" : `${j.days_left}d`})`).join(" · ")}
+                  </span>
+                </p>
+                <button onClick={() => navigate("/jobs")} className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold">Apply now</button>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+              {/* Next steps */}
+              <Card title={`Your next steps · ${data.steps_done}/${data.next_steps.length} done`} icon={Trophy}>
+                <div className="h-1.5 rounded-full bg-slate-100 overflow-hidden mb-4" role="progressbar"
+                  aria-valuenow={data.steps_done} aria-valuemin={0} aria-valuemax={data.next_steps.length} aria-label="Setup progress">
+                  <div className="h-full bg-emerald-500 rounded-full transition-all" style={{ width: `${(100 * data.steps_done) / data.next_steps.length}%` }} />
+                </div>
+                <ol className="space-y-2">
+                  {data.next_steps.map((step) => (
+                    <li key={step.key}>
+                      <button type="button" onClick={() => navigate(step.path)}
+                        className={`w-full text-left flex items-start gap-3 rounded-xl px-3 py-2.5 transition ${step.done ? "hover:bg-slate-50" : "bg-indigo-50/50 hover:bg-indigo-50"}`}>
+                        {step.done
+                          ? <CheckCircle2 size={18} className="text-emerald-500 shrink-0 mt-0.5" />
+                          : <Circle size={18} className="text-slate-300 shrink-0 mt-0.5" />}
+                        <span className="flex-1 min-w-0">
+                          <span className={`block text-sm font-semibold ${step.done ? "text-slate-400 line-through decoration-slate-300" : "text-slate-800"}`}>{step.title}</span>
+                          <span className="block text-[11px] text-slate-500 truncate">{step.detail}</span>
+                        </span>
+                        {!step.done && <ArrowRight size={14} className="text-indigo-400 mt-1" />}
+                      </button>
+                    </li>
+                  ))}
+                </ol>
+              </Card>
+
+              {/* Recommended jobs */}
+              <Card title="Recommended for you" icon={BriefcaseBusiness} className="lg:col-span-2"
+                action={<LinkButton onClick={() => navigate("/jobs")}>All jobs</LinkButton>}>
+                {data.jobs.recommended.length === 0 ? (
+                  <p className="text-sm text-slate-500">
+                    {data.resume.exists ? "No new openings you're eligible for right now — check back soon." : "Upload your resume to get matched with openings."}
+                  </p>
+                ) : (
+                  <ul className="divide-y divide-slate-100">
+                    {data.jobs.recommended.map((j) => (
+                      <li key={j.job_id} className="py-3 first:pt-0 last:pb-0 flex items-center gap-3">
+                        <div className="flex-1 min-w-0">
+                          <p className="text-sm font-bold text-slate-900 truncate">{j.title}</p>
+                          <p className="text-xs text-slate-500 truncate">
+                            {j.company} · {j.job_type} · {j.location}{j.compensation ? ` · ${j.compensation}` : ""}
+                            {j.is_sample && <span className="ml-1 text-[10px] px-1 rounded bg-slate-100">Sample</span>}
+                          </p>
+                          {j.missing_required.length > 0 && (
+                            <p className="text-[11px] text-amber-700 mt-0.5 truncate">Missing: {j.missing_required.join(", ")}</p>
+                          )}
+                        </div>
+                        <span className={`shrink-0 text-xs font-bold px-2.5 py-1 rounded-lg border ${j.match_percentage >= 85 ? "bg-emerald-50 text-emerald-700 border-emerald-200" : j.match_percentage >= 60 ? "bg-indigo-50 text-indigo-700 border-indigo-200" : "bg-amber-50 text-amber-700 border-amber-200"}`}>
+                          {j.match_percentage}%
+                        </span>
+                        <button type="button" onClick={() => navigate("/jobs")} className="shrink-0 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold">
+                          View
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </Card>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+              {/* Applications */}
+              <Card title="Applications" icon={Send}
+                action={data.applications.total > 0 && <LinkButton onClick={() => navigate("/jobs?tab=applications")}>Track all</LinkButton>}>
+                {data.applications.recent.length === 0 ? (
+                  <p className="text-sm text-slate-500">You haven't applied anywhere yet.</p>
+                ) : (
+                  <ul className="space-y-3">
+                    {data.applications.recent.map((a) => (
+                      <li key={a.application_id} className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="text-sm font-semibold text-slate-800 truncate">{a.title}</p>
+                          <p className="text-[11px] text-slate-500 truncate">{a.company} · applied {fmtDate(a.applied_at)}</p>
+                        </div>
+                        <span className={`shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-full border ${STATUS_STYLES[a.status]}`}>{a.status_label}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </Card>
+
+              {/* Skills to learn */}
+              <Card title="Skills to learn next" icon={Sparkles}
+                action={<LinkButton onClick={() => navigate("/skill-gap")}>Skill gap</LinkButton>}>
+                {data.career.next_skills.length === 0 ? (
+                  <p className="text-sm text-slate-500">You have every skill your target roles ask for. 🎉</p>
+                ) : (
+                  <ul className="space-y-2.5">
+                    {data.career.next_skills.map((s) => (
+                      <li key={s.skill} className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-semibold text-slate-800">{s.skill}</span>
+                        <span className="text-[11px] text-slate-500">
+                          {s.target_gain > 0 && <b className="text-emerald-600">+{s.target_gain}% </b>}~{s.weeks} wk{s.weeks === 1 ? "" : "s"}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {data.resume.top_suggestion && (
+                  <div className="mt-4 rounded-xl bg-slate-50 p-3">
+                    <p className="text-[10px] font-bold uppercase text-slate-400">Resume tip</p>
+                    <p className="text-xs text-slate-600 mt-1 leading-relaxed">{data.resume.top_suggestion}</p>
+                  </div>
+                )}
+              </Card>
+
+              {/* Activity */}
+              <Card title="Recent activity" icon={CalendarClock}>
+                {data.activity.length === 0 ? (
+                  <p className="text-sm text-slate-500">Your activity will show up here.</p>
+                ) : (
+                  <ol className="space-y-3">
+                    {data.activity.map((a, i) => {
+                      const Icon = ACTIVITY_ICONS[a.type] || Circle;
+                      return (
+                        <li key={i}>
+                          <button type="button" onClick={() => navigate(a.path)} className="w-full text-left flex items-start gap-2.5 group">
+                            <span className="p-1.5 rounded-lg bg-slate-100 text-slate-500 group-hover:bg-indigo-50 group-hover:text-indigo-600 shrink-0">
+                              <Icon size={13} />
+                            </span>
+                            <span className="min-w-0">
+                              <span className="block text-xs text-slate-700 leading-snug">{a.text}</span>
+                              <span className="block text-[11px] text-slate-400">{timeAgo(a.at, now)}</span>
+                            </span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ol>
+                )}
+              </Card>
+            </div>
+          </>
+        )}
+      </div>
+    </StudentLayout>
+  );
+}
+
+export default StudentDashboard;

@@ -1,0 +1,19 @@
+# CareerBridge AI backend — install with: pip install -r requirements.txt
+fastapi==0.165.0
+uvicorn==0.54.0
+SQLAlchemy==2.1.9
+PyMySQL==1.2.4
+cryptography==50.0.2
+pydantic==2.14.4
+email-validator==2.4.0
+passlib==1.7.4
+bcrypt==4.0.1
+python-jose==3.5.0
+python-multipart==0.0.34
+python-dotenv==1.2.4
+pypdf==7.1.1
+requests==2.34.2
+# NLP (resume understanding, skill inference, semantic job matching)
+spacy==3.8.18
+fastembed==0.9.1
+en_core_web_sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl
